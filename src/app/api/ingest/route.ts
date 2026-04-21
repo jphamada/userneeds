@@ -18,7 +18,7 @@ async function getMarfeelToken(): Promise<string> {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      email: process.env['email-marfeel'] || process.env.EMAIL_MARFEEL,
+      email: process.env.email_marfeel || process.env.EMAIL_MARFEEL,
       password: process.env.pass || process.env.MARFEEL_PASSWORD,
     }),
   });
