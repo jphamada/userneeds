@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { RefreshCw, FileText, Activity, AlertCircle } from "lucide-react";
+import React, { useState, useEffect } from "react";
+import { FileText, Activity, AlertCircle, RefreshCw, LogOut, Lock } from "lucide-react";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
 
@@ -10,7 +10,6 @@ type Category = "Saber" | "Entender" | "Sentir" | "Hacer" | "Error" | "Desconoci
 interface Article {
   id: string;
   title: string;
-  description: string;
   link: string;
   pubDate: string;
   category: Category;
@@ -18,43 +17,95 @@ interface Article {
   confidence: number;
 }
 
+const CATEGORY_LOCK: Record<string, React.ReactNode> = {
+  Entender: <Lock className="w-3 h-3 text-white" />,
+  Sentir:   <Lock className="w-3 h-3 text-white" />,
+  Hacer:    <Lock className="w-3 h-3 text-yellow-400" />,
+  Saber:    null,
+  Error:    null,
+  Desconocido: null,
+};
+
 const CATEGORY_STYLES: Record<string, { bg: string; text: string; bgSoft: string }> = {
-  Saber: { bg: "bg-[#3498db]", text: "text-white", bgSoft: "bg-[#3498db]/10 text-[#3498db]" },
-  Entender: { bg: "bg-[#2ecc71]", text: "text-white", bgSoft: "bg-[#2ecc71]/10 text-[#2ecc71]" },
-  Sentir: { bg: "bg-[#f1c40f]", text: "text-slate-900", bgSoft: "bg-[#f1c40f]/10 text-[#d4ac0d]" },
-  Hacer: { bg: "bg-[#e67e22]", text: "text-white", bgSoft: "bg-[#e67e22]/10 text-[#e67e22]" },
-  Error: { bg: "bg-red-500", text: "text-white", bgSoft: "bg-red-100 text-red-600" },
-  Desconocido: { bg: "bg-slate-500", text: "text-white", bgSoft: "bg-slate-100 text-slate-600" },
+  Saber:      { bg: "bg-[#3498db]", text: "text-white",     bgSoft: "bg-[#3498db]/10 text-[#3498db]" },
+  Entender:   { bg: "bg-[#2ecc71]", text: "text-white",     bgSoft: "bg-[#2ecc71]/10 text-[#2ecc71]" },
+  Sentir:     { bg: "bg-[#f1c40f]", text: "text-slate-900", bgSoft: "bg-[#f1c40f]/10 text-[#d4ac0d]" },
+  Hacer:      { bg: "bg-[#e67e22]", text: "text-white",     bgSoft: "bg-[#e67e22]/10 text-[#e67e22]" },
+  Error:      { bg: "bg-red-500",   text: "text-white",     bgSoft: "bg-red-100 text-red-600" },
+  Desconocido:{ bg: "bg-slate-500", text: "text-white",     bgSoft: "bg-slate-100 text-slate-600" },
 };
 
 export default function Dashboard() {
-  const [feedUrl, setFeedUrl] = useState("https://feeds.feedburner.com/LaGaceta-General?format=xml");
-  const [articles, setArticles] = useState<Article[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [feedInfo, setFeedInfo] = useState<{ title?: string; description?: string } | null>(null);
+  const [articles, setArticles]   = useState<Article[]>([]);
+  const [loading, setLoading]     = useState(false);
+  const [error, setError]         = useState<string | null>(null);
+  const [lastUpdated, setLastUpdated] = useState<string | null>(null);
 
-  const fetchArticles = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    if (!feedUrl) return;
+  // ── Auth ──────────────────────────────────────────────────────────────────
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null); // null = checking
+  const [username, setUsername]   = useState("");
+  const [password, setPassword]   = useState("");
+  const [loginError, setLoginError] = useState("");
+  const [loginLoading, setLoginLoading] = useState(false);
 
+  // Verificar si ya hay sesión activa preguntando al servidor
+  useEffect(() => {
+    fetch("/api/ingest", { method: "GET" })
+      .then((r) => {
+        // Si no devuelve 401 (unauthorized), asumimos que ya hay sesión
+        // Para evitar cargar los datos doble, sólo chequeamos el estado
+        if (r.status === 401) {
+          setIsAuthenticated(false);
+        } else {
+          setIsAuthenticated(true);
+        }
+      })
+      .catch(() => setIsAuthenticated(false));
+  }, []);
+
+  useEffect(() => {
+    if (isAuthenticated) fetchArticles();
+  }, [isAuthenticated]);
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginLoading(true);
+    setLoginError("");
+    try {
+      const res = await fetch("/api/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        setIsAuthenticated(true);
+      } else {
+        setLoginError(data.error || "Credenciales incorrectas");
+      }
+    } catch {
+      setLoginError("Error al conectar con el servidor");
+    } finally {
+      setLoginLoading(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    await fetch("/api/auth", { method: "DELETE" });
+    setIsAuthenticated(false);
+    setArticles([]);
+  };
+
+  // ── Fetch artículos ───────────────────────────────────────────────────────
+  const fetchArticles = async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch("/api/ingest", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ feedUrl }),
-      });
-
+      const res = await fetch("/api/ingest");
       const data = await res.json();
-
-      if (!res.ok) {
-        throw new Error(data.error || "Error al procesar el feed");
-      }
-
+      if (!res.ok) throw new Error(data.error || "Error al procesar los datos");
       setArticles(data.items);
-      setFeedInfo({ title: data.feedTitle, description: data.feedDescription });
+      if (data.lastUpdated) setLastUpdated(data.lastUpdated);
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -62,35 +113,107 @@ export default function Dashboard() {
     }
   };
 
+  // ── Estados de carga inicial ──────────────────────────────────────────────
+  if (isAuthenticated === null) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50">
+        <Activity className="w-8 h-8 text-indigo-600 animate-spin" />
+      </div>
+    );
+  }
+
+  // ── Login ─────────────────────────────────────────────────────────────────
+  if (!isAuthenticated) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 font-sans p-4">
+        <form onSubmit={handleLogin} className="bg-white p-8 rounded-xl border border-slate-200 shadow-lg w-full max-w-md">
+          <div className="flex justify-center mb-6">
+            <Activity className="w-12 h-12 text-indigo-600" />
+          </div>
+          <h1 className="text-2xl font-bold text-center text-slate-900 mb-1">User Needs Evaluator</h1>
+          <p className="text-center text-slate-500 text-sm mb-6">Acceso restringido</p>
+
+          {loginError && (
+            <div className="mb-4 p-3 bg-red-50 text-red-700 text-sm rounded-lg border border-red-100 flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              {loginError}
+            </div>
+          )}
+
+          <div className="space-y-4">
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1">Usuario</label>
+              <input
+                type="text"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                className="w-full p-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition"
+                placeholder="admin"
+                required
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1">Contraseña</label>
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="w-full p-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition"
+                placeholder="••••••••"
+                required
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={loginLoading}
+              className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-medium rounded-lg transition-colors mt-2 flex items-center justify-center gap-2"
+            >
+              {loginLoading && <Activity className="w-4 h-4 animate-spin" />}
+              {loginLoading ? "Ingresando..." : "Ingresar"}
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  }
+
+  // ── Dashboard ─────────────────────────────────────────────────────────────
   return (
     <div className="min-h-screen p-6 md:p-12 font-sans max-w-6xl mx-auto">
       <header className="mb-10 pb-6 border-b border-slate-200">
-        <h1 className="text-3xl font-bold tracking-tight text-slate-900 flex items-center gap-3">
-          <Activity className="w-8 h-8 text-indigo-600" />
-          User Needs Evaluator
-        </h1>
-        <p className="mt-2 text-slate-500">
-          Clasificación automática de noticias utilizando el modelo de smartocto y Google Gemini 1.5 Flash.
-        </p>
-
-        <form onSubmit={fetchArticles} className="mt-8 flex gap-4 max-w-2xl">
-          <input
-            type="url"
-            value={feedUrl}
-            onChange={(e) => setFeedUrl(e.target.value)}
-            placeholder="URL del feed RSS..."
-            className="flex-1 rounded-lg border border-slate-300 py-2.5 px-4 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-shadow"
-            required
-          />
-          <button
-            type="submit"
-            disabled={loading}
-            className="bg-slate-900 hover:bg-slate-800 text-white px-6 py-2.5 rounded-lg flex items-center gap-2 font-medium transition-colors disabled:opacity-70 disabled:cursor-not-allowed cursor-pointer"
-          >
-            {loading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
-            {loading ? "Procesando..." : "Analizar Feed"}
-          </button>
-        </form>
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h1 className="text-3xl font-bold tracking-tight text-slate-900 flex items-center gap-3">
+              <Activity className="w-8 h-8 text-indigo-600" />
+              User Needs Evaluator
+            </h1>
+            <p className="mt-2 text-slate-500">
+              Clasificación automática desde Marfeel Compass + Llama 3.
+            </p>
+            {lastUpdated && (
+              <p className="mt-1 text-xs text-slate-400">
+                Última actualización: {format(new Date(lastUpdated), "dd MMM yyyy, HH:mm", { locale: es })}
+              </p>
+            )}
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              onClick={fetchArticles}
+              disabled={loading}
+              title="Actualizar"
+              className="p-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-500 hover:text-indigo-600 disabled:opacity-40 transition"
+            >
+              <RefreshCw className={`w-5 h-5 ${loading ? "animate-spin" : ""}`} />
+            </button>
+            <button
+              onClick={handleLogout}
+              title="Cerrar sesión"
+              className="p-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-500 hover:text-red-500 transition"
+            >
+              <LogOut className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
 
         {error && (
           <div className="mt-4 p-4 bg-red-50 text-red-700 rounded-lg flex items-start gap-3 border border-red-100">
@@ -109,81 +232,59 @@ export default function Dashboard() {
             {[1, 2, 3].map((i) => (
               <div key={i} className="animate-pulse bg-white p-6 rounded-xl border border-slate-100 shadow-sm flex flex-col md:flex-row gap-6">
                 <div className="flex-1 space-y-4">
-                  <div className="h-6 bg-slate-200 rounded w-3/4"></div>
-                  <div className="h-4 bg-slate-200 rounded w-full"></div>
-                  <div className="h-4 bg-slate-200 rounded w-5/6"></div>
+                  <div className="h-6 bg-slate-200 rounded w-3/4" />
+                  <div className="h-4 bg-slate-200 rounded w-full" />
+                  <div className="h-4 bg-slate-200 rounded w-5/6" />
                 </div>
-                <div className="w-full md:w-64 h-24 bg-slate-100 rounded-lg shrink-0"></div>
+                <div className="w-full md:w-64 h-24 bg-slate-100 rounded-lg shrink-0" />
               </div>
             ))}
           </div>
         ) : articles.length > 0 ? (
-          <div className="space-y-6">
-            {feedInfo?.title && (
-              <h2 className="text-xl font-semibold mb-6 flex items-center gap-2 text-slate-700">
-                <FileText className="w-5 h-5" />
-                Resultados de: {feedInfo.title}
-              </h2>
-            )}
-
-            <div className="grid gap-6">
-              {articles.map((article) => {
-                const style = CATEGORY_STYLES[article.category] || CATEGORY_STYLES["Desconocido"];
-                const pubDateStr = article.pubDate ? format(new Date(article.pubDate), "dd MMM yyyy, HH:mm", { locale: es }) : "Fecha desconocida";
-                
-                return (
-                  <article key={article.id} className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow group flex flex-col md:flex-row gap-8">
-                    <div className="flex-1">
-                      <div className="flex items-center gap-3 mb-3">
-                        <span className={`px-3 py-1 text-xs font-bold uppercase tracking-wider rounded-md ${style.bg} ${style.text}`}>
-                          {article.category}
-                        </span>
-                        <span className="text-xs text-slate-400">
-                          {pubDateStr}
-                        </span>
-                      </div>
-                      
-                      <h3 className="text-xl font-bold text-slate-900 mb-2 leading-snug group-hover:text-indigo-600 transition-colors">
-                        <a href={article.link} target="_blank" rel="noopener noreferrer">
-                          {article.title}
-                        </a>
-                      </h3>
-                      
-                      <p className="text-slate-600 text-sm leading-relaxed line-clamp-3">
-                        {article.description || "Sin descripción disponible para este artículo."}
-                      </p>
+          <div className="grid gap-6">
+            {articles.map((article) => {
+              const style = CATEGORY_STYLES[article.category] || CATEGORY_STYLES["Desconocido"];
+              return (
+                <article key={article.id} className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow group flex flex-col md:flex-row gap-8">
+                  <div className="flex-1">
+                    <div className="flex items-center gap-3 mb-3">
+                      <span className={`px-3 py-1 text-xs font-bold uppercase tracking-wider rounded-md ${style.bg} ${style.text} inline-flex items-center gap-1.5`}>
+                        {article.category}
+                        {CATEGORY_LOCK[article.category]}
+                      </span>
                     </div>
+                    <h2 className="text-xl font-bold text-slate-900 mb-2 leading-snug group-hover:text-indigo-600 transition-colors">
+                      <a href={article.link} target="_blank" rel="noopener noreferrer">
+                        {article.title}
+                      </a>
+                    </h2>
+                  </div>
 
-                    <div className={`shrink-0 w-full md:w-72 mt-4 md:mt-0 p-5 rounded-lg border border-slate-100 ${style.bgSoft} flex flex-col justify-center`}>
-                      <p className="text-[10px] font-bold uppercase tracking-widest opacity-60 mb-2">Decisión de IA (Gemini 1.5)</p>
-                      <p className="text-sm font-medium leading-snug mb-3">
-                        "{article.justificacion}"
-                      </p>
-                      <div className="mt-auto flex items-center justify-between">
-                        <span className="text-xs font-semibold opacity-75">Confianza</span>
-                        <div className="flex items-center gap-2">
-                          <div className="w-20 h-1.5 bg-black/10 rounded-full overflow-hidden">
-                            <div 
-                              className={`h-full ${style.bg}`} 
-                              style={{ width: `${Math.max(5, article.confidence * 100)}%` }} 
-                            />
-                          </div>
-                          <span className="text-xs font-bold">{(article.confidence * 100).toFixed(0)}%</span>
+                  <div className={`shrink-0 w-full md:w-72 mt-4 md:mt-0 p-5 rounded-lg border border-slate-100 ${style.bgSoft} flex flex-col justify-center`}>
+                    <p className="text-[10px] font-bold uppercase tracking-widest opacity-60 mb-2">Decisión IA (Llama 3)</p>
+                    <p className="text-sm font-medium leading-snug mb-3">"{article.justificacion}"</p>
+                    <div className="mt-auto flex items-center justify-between">
+                      <span className="text-xs font-semibold opacity-75">Confianza</span>
+                      <div className="flex items-center gap-2">
+                        <div className="w-20 h-1.5 bg-black/10 rounded-full overflow-hidden">
+                          <div
+                            className={`h-full ${style.bg}`}
+                            style={{ width: `${Math.max(5, article.confidence * 100)}%` }}
+                          />
                         </div>
+                        <span className="text-xs font-bold">{(article.confidence * 100).toFixed(0)}%</span>
                       </div>
                     </div>
-                  </article>
-                );
-              })}
-            </div>
+                  </div>
+                </article>
+              );
+            })}
           </div>
         ) : (
           <div className="text-center py-20 bg-white rounded-xl border border-slate-200 border-dashed">
             <Activity className="w-12 h-12 text-slate-300 mx-auto mb-4" />
             <h3 className="text-lg font-medium text-slate-900 mb-1">Ningún artículo analizado</h3>
-            <p className="text-slate-500 max-w-sm mx-auto">
-              Ingresa una URL de RSS válida y presiona "Analizar Feed" para categorizar las últimas noticias según los manuales de smartocto.
-            </p>
+            <p className="text-slate-500 max-w-sm mx-auto">No se han devuelto artículos desde Marfeel.</p>
           </div>
         )}
       </main>

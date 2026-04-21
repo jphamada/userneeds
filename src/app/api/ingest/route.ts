@@ -1,46 +1,61 @@
 import { NextResponse } from 'next/server';
-import Parser from 'rss-parser';
 import { HfInference } from '@huggingface/inference';
 
-// Instanciar Hugging Face
+// ── Hugging Face ────────────────────────────────────────────────────────────
 const hf = new HfInference(process.env.HUGGINGFACE_API_KEY || process.env.HF_TOKEN || '');
-const AI_MODEL = "meta-llama/Meta-Llama-3-8B-Instruct";
+const AI_MODEL = 'meta-llama/Meta-Llama-3-8B-Instruct';
 
-// Instanciar RSS Parser
-const parser = new Parser();
+// ── Caché del token de Marfeel (válido 48h, lo renovamos a las 47h) ─────────
+let marfeelToken: string | null = null;
+let marfeelTokenExpiry = 0;
+let marfeelSiteId = 2383;
 
-export async function POST(req: Request) {
-  try {
-    const body = await req.json();
-    const { feedUrl, maxItems = 10 } = body;
+async function getMarfeelToken(): Promise<string> {
+  if (marfeelToken && Date.now() < marfeelTokenExpiry) {
+    return marfeelToken;
+  }
+  const res = await fetch('https://api.newsroom.bi/api/user/signin', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      email: process.env['email-marfeel'] || process.env.EMAIL_MARFEEL,
+      password: process.env.pass || process.env.MARFEEL_PASSWORD,
+    }),
+  });
+  if (!res.ok) throw new Error('Fallo al autenticar en Marfeel');
+  const data = await res.json();
+  if (!data.token) throw new Error('Las credenciales de Marfeel son incorrectas.');
+  marfeelToken = data.token;
+  marfeelSiteId = data.siteId || 2383;
+  marfeelTokenExpiry = Date.now() + 47 * 60 * 60 * 1000; // 47h
+  return marfeelToken as string;
+}
 
-    if (!feedUrl) {
-      return NextResponse.json({ error: 'feedUrl es requerido' }, { status: 400 });
-    }
+// ── Caché del resultado final (5 minutos) ────────────────────────────────────
+interface CachedResult {
+  data: object;
+  expiresAt: number;
+}
+let resultCache: CachedResult | null = null;
+const CACHE_TTL_MS = 5 * 60 * 1000; // 5 min
 
-    if (!process.env.HUGGINGFACE_API_KEY && !process.env.HF_TOKEN) {
-      return NextResponse.json({ error: 'Falta configurar HUGGINGFACE_API_KEY en las variables de entorno.' }, { status: 500 });
-    }
+// ── Procesamiento en batches para no saturar la API de HF ────────────────────
+async function processBatch<T, R>(
+  items: T[],
+  batchSize: number,
+  fn: (item: T) => Promise<R>
+): Promise<R[]> {
+  const results: R[] = [];
+  for (let i = 0; i < items.length; i += batchSize) {
+    const batch = items.slice(i, i + batchSize);
+    const batchResults = await Promise.all(batch.map(fn));
+    results.push(...batchResults);
+  }
+  return results;
+}
 
-    // 1. Obtener y parsear el RSS Feed
-    const feed = await parser.parseURL(feedUrl);
-    
-    // 2. Filtrar solo las notas del día de hoy (fecha actual del servidor)
-    const today = new Date();
-    const todaysItems = feed.items.filter(item => {
-      if (!item.pubDate) return false;
-      const pubDate = new Date(item.pubDate);
-      return (
-        pubDate.getDate() === today.getDate() &&
-        pubDate.getMonth() === today.getMonth() &&
-        pubDate.getFullYear() === today.getFullYear()
-      );
-    });
-
-    // Tomar artículos del día (hasta un límite de seguridad de 30 para no colapsar la API)
-    const itemsToProcess = todaysItems.slice(0, 30);
-
-    const SYSTEM_PROMPT = `Tu tarea es analizar textos periodísticos. Clasifícalos según las 'User Needs' de smartocto.
+// ── Prompt del sistema ────────────────────────────────────────────────────────
+const SYSTEM_PROMPT = `Tu tarea es analizar textos periodísticos. Clasifícalos según las 'User Needs' de smartocto.
 Responde ÚNICAMENTE en formato JSON válido con la siguiente estructura:
 {
   "categoria": "Saber" | "Entender" | "Sentir" | "Hacer",
@@ -54,64 +69,148 @@ Definiciones de las categorías:
 - Sentir (Divert/Inspire me): Enfoque en historias humanas, emoción y entretenimiento.
 - Hacer (Help me): Enfoque en utilidad, servicios, consejos operacionales y guías prácticas.`;
 
-    // 2. Procesar cada nota periodística usando Promise.all
-    const analyzedItems = await Promise.all(itemsToProcess.map(async (item) => {
-      const prompt = `Analiza la siguiente noticia y determina su categoría de necesidad de usuario.\n\nTítulo: ${item.title}\nDescripción: ${item.contentSnippet || item.content || 'Sin descripción adicional.'}`;
+// ── Handler GET ───────────────────────────────────────────────────────────────
+export async function GET() {
+  try {
+    // Devolver resultado cacheado si sigue vigente
+    if (resultCache && Date.now() < resultCache.expiresAt) {
+      return NextResponse.json(resultCache.data);
+    }
 
+    if (!process.env.HUGGINGFACE_API_KEY && !process.env.HF_TOKEN) {
+      return NextResponse.json(
+        { error: 'Falta configurar HUGGINGFACE_API_KEY en las variables de entorno.' },
+        { status: 500 }
+      );
+    }
+
+    // 1. Token de Marfeel (cacheado)
+    const token = await getMarfeelToken();
+
+    // 2. Obtener artículos desde Marfeel
+    const marfeelPayload = {
+      dates: { period: 'preset', preset: 'today' },
+      filters: [
+        { filter: 'publishDate', op: 'eq', value: ['today'] },
+        { filter: 'contentByAge', op: 'neq', value: [0] },
+        { filter: 'title', op: 'nlike', value: ['números de oro'] },
+      ],
+      groupBy: ['title', 'url', 'author'],
+      metrics: ['cumulativeRFV'],
+      order: { metric: 'cumulativeRFV', sort: 'DESC' },
+      granularity: 'none',
+      discardOld: false,
+      from: 0,
+      limit: 20,
+    };
+
+    const marfeelRes = await fetch(
+      `https://api.newsroom.bi/api/dashboard/query?siteId=${marfeelSiteId}`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(marfeelPayload),
+      }
+    );
+
+    if (!marfeelRes.ok) {
+      const errorText = await marfeelRes.text();
+      console.error('Marfeel Error:', errorText);
+      // Si es rate limit y tenemos caché vieja, la devolvemos igual
+      if (resultCache) return NextResponse.json(resultCache.data);
+      return NextResponse.json(
+        { error: `Marfeel API Error (${marfeelRes.status}): ${errorText}` },
+        { status: 500 }
+      );
+    }
+
+    const marfeelData = await marfeelRes.json();
+
+    let rows: any[] = [];
+    if (Array.isArray(marfeelData) && marfeelData[0]?.actualData?.values) {
+      rows = marfeelData[0].actualData.values;
+    } else if (marfeelData?.rows) {
+      rows = marfeelData.rows;
+    }
+
+    const itemsToProcess = rows.map((row: any) => {
+      let title = 'Sin Título';
+      let url = '';
+      if (row.items && Array.isArray(row.items)) {
+        const titleObj = row.items.find((i: any) => i.type === 'title');
+        const urlObj = row.items.find((i: any) => i.type === 'url');
+        if (titleObj) title = titleObj.value;
+        if (urlObj) url = urlObj.value;
+      } else {
+        title = row.title || row[0] || 'Sin Título';
+        url = row.url || row[1] || '';
+      }
+      return { title, link: url, id: url || title };
+    });
+
+    if (itemsToProcess.length === 0) {
+      return NextResponse.json({ error: 'No se encontraron artículos en Marfeel' }, { status: 404 });
+    }
+
+    // 3. Clasificar con Llama 3 en batches de 5
+    const analyzedItems = await processBatch(itemsToProcess, 5, async (item) => {
+      const prompt = `Analiza la siguiente noticia y determina su categoría de necesidad de usuario.\n\nTítulo: ${item.title}`;
       try {
         const response = await hf.chatCompletion({
           model: AI_MODEL,
           messages: [
             { role: 'system', content: SYSTEM_PROMPT },
-            { role: 'user', content: prompt }
+            { role: 'user', content: prompt },
           ],
           temperature: 0.1,
-          max_tokens: 500,
+          max_tokens: 200,
         });
 
-        let responseText = response.choices[0].message.content || "{}";
-        
-        // Sometimes Llama 3 adds extra text, extract json from markdown if needed
+        let responseText = response.choices[0].message.content || '{}';
         const jsonMatch = responseText.match(/\{[\s\S]*\}/);
-        if (jsonMatch) {
-            responseText = jsonMatch[0];
-        }
-
+        if (jsonMatch) responseText = jsonMatch[0];
         const analysis = JSON.parse(responseText);
 
         return {
-          id: item.guid || item.link || Math.random().toString(),
+          id: item.id,
           title: item.title,
-          description: item.contentSnippet || item.content || '',
           link: item.link,
-          pubDate: item.pubDate,
+          pubDate: new Date().toISOString(),
           category: analysis.categoria,
           justificacion: analysis.justificacion,
-          confidence: analysis.confianza
+          confidence: analysis.confianza,
         };
-      } catch (error) {
-        console.error(`Error procesando noticia: ${item.title}`, error);
+      } catch {
         return {
-          id: item.guid || item.link || Math.random().toString(),
+          id: item.id,
           title: item.title,
-          description: item.contentSnippet || item.content || '',
           link: item.link,
-          pubDate: item.pubDate,
+          pubDate: new Date().toISOString(),
           category: 'Error',
-          justificacion: 'Fallo al analizar con Hugging Face Llama 3',
-          confidence: 0
+          justificacion: 'Fallo al analizar con Llama 3',
+          confidence: 0,
         };
       }
-    }));
-
-    return NextResponse.json({
-      feedTitle: feed.title,
-      feedDescription: feed.description,
-      items: analyzedItems,
     });
-    
+
+    const responseData = {
+      feedTitle: 'Marfeel Top Articles',
+      feedDescription: 'Artículos obtenidos desde Marfeel Compass API',
+      lastUpdated: new Date().toISOString(),
+      items: analyzedItems,
+    };
+
+    // Guardar en caché
+    resultCache = { data: responseData, expiresAt: Date.now() + CACHE_TTL_MS };
+
+    return NextResponse.json(responseData);
   } catch (error: any) {
     console.error('API Error:', error);
+    // Si tenemos caché vieja ante cualquier fallo, la devolvemos
+    if (resultCache) return NextResponse.json(resultCache.data);
     return NextResponse.json({ error: error.message || 'Error interno del servidor' }, { status: 500 });
   }
 }

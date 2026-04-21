@@ -1,0 +1,43 @@
+{
+    "dates": {
+        "period": "preset",
+        "preset": "today"
+    },
+    "filters": [
+        {
+            "filter": "publishDate",
+            "op": "eq",
+            "value": [
+                "today"
+            ]
+        },
+        {
+            "filter": "contentByAge",
+            "op": "neq",
+            "value": [
+                0
+            ]
+        },
+        {
+            "filter": "title",
+            "op": "nlike",
+            "value": [
+                "números de oro"
+            ]
+        }
+    ],
+    "groupBy": [
+        "title"
+    ],
+    "metrics": [
+        "cumulativeRFV"
+    ],
+    "order": {
+        "metric": "cumulativeRFV",
+        "sort": "DESC"
+    },
+    "granularity": "none",
+    "discardOld": "false",
+    "from": 0,
+    "limit": 20
+}
