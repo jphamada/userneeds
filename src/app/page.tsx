@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { FileText, Activity, AlertCircle, RefreshCw, LogOut, Lock } from "lucide-react";
+import { FileText, Activity, AlertCircle, RefreshCw, LogOut, Lock, Sparkles, X, Loader2 } from "lucide-react";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
 
@@ -34,6 +34,210 @@ const CATEGORY_STYLES: Record<string, { bg: string; text: string; bgSoft: string
   Error:      { bg: "bg-red-500",   text: "text-white",     bgSoft: "bg-red-100 text-red-600" },
   Desconocido:{ bg: "bg-slate-500", text: "text-white",     bgSoft: "bg-slate-100 text-slate-600" },
 };
+
+function ArticleCard({ article }: { article: Article }) {
+  const [activeCategory, setActiveCategory] = useState<Category | null>(null);
+  const [suggestions, setSuggestions] = useState<Record<string, string[]>>({});
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const style = CATEGORY_STYLES[article.category] || CATEGORY_STYLES["Desconocido"];
+
+  const allCategories: Category[] = ["Saber", "Entender", "Sentir", "Hacer"];
+  const isValidCategory = allCategories.includes(article.category);
+  const otherCategories = isValidCategory
+    ? allCategories.filter((c) => c !== article.category)
+    : [];
+
+  const fetchSuggestion = async (targetCat: Category, forceNew = false) => {
+    // If we already have suggestions and aren't forcing a new one, just switch the active view
+    if (!forceNew && suggestions[targetCat] && suggestions[targetCat].length > 0) {
+      setActiveCategory(targetCat);
+      return;
+    }
+
+    setLoading(true);
+    setError(null);
+    setActiveCategory(targetCat);
+
+    try {
+      const res = await fetch("/api/suggest-title", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: article.title, category: targetCat }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Error al obtener la propuesta");
+
+      setSuggestions((prev) => ({
+        ...prev,
+        [targetCat]: [...(prev[targetCat] || []), data.suggestion],
+      }));
+    } catch (err: any) {
+      setError(err.message || "Error al conectar con el servidor");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleClose = () => {
+    setActiveCategory(null);
+    setError(null);
+  };
+
+  const currentSuggestionsList = activeCategory ? suggestions[activeCategory] || [] : [];
+  const currentSuggestion = currentSuggestionsList[currentSuggestionsList.length - 1];
+
+  return (
+    <article className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow group flex flex-col md:flex-row gap-8">
+      <div className="flex-1 flex flex-col justify-between">
+        <div>
+          <div className="flex items-center gap-3 mb-3">
+            <span className={`px-3 py-1 text-xs font-bold uppercase tracking-wider rounded-md ${style.bg} ${style.text} inline-flex items-center gap-1.5`}>
+              {article.category}
+              {CATEGORY_LOCK[article.category]}
+            </span>
+          </div>
+          <h2 className="text-xl font-bold text-slate-900 mb-2 leading-snug group-hover:text-indigo-600 transition-colors">
+            <a href={article.link} target="_blank" rel="noopener noreferrer">
+              {article.title}
+            </a>
+          </h2>
+
+          {/* Suggestion Box */}
+          {activeCategory && (
+            <div
+              className={`my-4 p-4 rounded-lg border transition-all duration-300 ${
+                CATEGORY_STYLES[activeCategory]?.bgSoft || "bg-slate-50 border-slate-200"
+              } border-dashed`}
+            >
+              <div className="flex items-center justify-between gap-4 mb-2">
+                <span className="text-[10px] font-bold uppercase tracking-widest opacity-80 flex items-center gap-1">
+                  <Sparkles className="w-3.5 h-3.5 animate-pulse text-indigo-500" />
+                  Propuesta para {activeCategory.toUpperCase()}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => fetchSuggestion(activeCategory, true)}
+                    disabled={loading}
+                    type="button"
+                    title="Pedir otra sugerencia"
+                    className="p-1 rounded hover:bg-black/5 disabled:opacity-40 transition text-slate-600 hover:text-slate-900"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+                  </button>
+                  <button
+                    onClick={handleClose}
+                    type="button"
+                    title="Cerrar"
+                    className="p-1 rounded hover:bg-black/5 transition text-slate-600 hover:text-slate-900"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {loading ? (
+                <div className="py-2 flex items-center gap-2 text-sm opacity-75 italic animate-pulse text-slate-600">
+                  <Loader2 className="w-4 h-4 animate-spin text-indigo-500" />
+                  Generando propuesta creativa...
+                </div>
+              ) : error ? (
+                <div className="text-xs text-red-600 bg-red-50/50 p-2 rounded border border-red-100/50">
+                  {error}
+                </div>
+              ) : currentSuggestion ? (
+                <div>
+                  <p className="text-base font-bold leading-snug tracking-tight text-slate-800">
+                    "{currentSuggestion}"
+                  </p>
+                  
+                  {/* Previous Suggestions */}
+                  {currentSuggestionsList.length > 1 && (
+                    <div className="mt-3 pt-2.5 border-t border-black/5 flex flex-col gap-1">
+                      <span className="text-[9px] font-bold uppercase tracking-widest opacity-50">Sugerencias anteriores:</span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {currentSuggestionsList.slice(0, -1).map((sug, idx) => (
+                          <button
+                            key={idx}
+                            onClick={() => {
+                              setSuggestions((prev) => {
+                                const list = [...(prev[activeCategory] || [])];
+                                const targetIdx = list.indexOf(sug);
+                                if (targetIdx > -1) {
+                                  list.splice(targetIdx, 1);
+                                  list.push(sug);
+                                }
+                                return { ...prev, [activeCategory]: list };
+                              });
+                            }}
+                            type="button"
+                            title={sug}
+                            className="px-2.5 py-1 text-[10px] rounded-md bg-black/5 hover:bg-black/10 text-slate-700 hover:text-slate-900 truncate max-w-[150px] transition text-left"
+                          >
+                            {sug}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="text-sm opacity-65 italic text-slate-600">No se pudo generar propuesta.</div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Suggestion Buttons */}
+        {isValidCategory && (
+          <div className="mt-4 pt-3 border-t border-slate-100 flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold text-slate-500 flex items-center gap-1.5 mr-1">
+              <Sparkles className="w-3.5 h-3.5 text-indigo-500" />
+              Obtener propuestas en:
+            </span>
+            {otherCategories.map((cat) => {
+              const catStyle = CATEGORY_STYLES[cat] || CATEGORY_STYLES["Desconocido"];
+              const isActive = activeCategory === cat;
+              return (
+                <button
+                  key={cat}
+                  onClick={() => fetchSuggestion(cat)}
+                  type="button"
+                  className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all duration-200 flex items-center gap-1 border ${
+                    isActive
+                      ? `${catStyle.bg} ${catStyle.text} border-transparent shadow-sm scale-95`
+                      : `bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100 hover:border-slate-300 hover:scale-105 active:scale-95`
+                  }`}
+                >
+                  {cat}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      <div className={`shrink-0 w-full md:w-72 mt-4 md:mt-0 p-5 rounded-lg border border-slate-100 ${style.bgSoft} flex flex-col justify-center`}>
+        <p className="text-[10px] font-bold uppercase tracking-widest opacity-60 mb-2">Decisión IA (Llama 3)</p>
+        <p className="text-sm font-medium leading-snug mb-3">"{article.justificacion}"</p>
+        <div className="mt-auto flex items-center justify-between">
+          <span className="text-xs font-semibold opacity-75">Confianza</span>
+          <div className="flex items-center gap-2">
+            <div className="w-20 h-1.5 bg-black/10 rounded-full overflow-hidden">
+              <div
+                className={`h-full ${style.bg}`}
+                style={{ width: `${Math.max(5, article.confidence * 100)}%` }}
+              />
+            </div>
+            <span className="text-xs font-bold">{(article.confidence * 100).toFixed(0)}%</span>
+          </div>
+        </div>
+      </div>
+    </article>
+  );
+}
 
 export default function Dashboard() {
   const [articles, setArticles]   = useState<Article[]>([]);
@@ -242,43 +446,9 @@ export default function Dashboard() {
           </div>
         ) : articles.length > 0 ? (
           <div className="grid gap-6">
-            {articles.map((article) => {
-              const style = CATEGORY_STYLES[article.category] || CATEGORY_STYLES["Desconocido"];
-              return (
-                <article key={article.id} className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow group flex flex-col md:flex-row gap-8">
-                  <div className="flex-1">
-                    <div className="flex items-center gap-3 mb-3">
-                      <span className={`px-3 py-1 text-xs font-bold uppercase tracking-wider rounded-md ${style.bg} ${style.text} inline-flex items-center gap-1.5`}>
-                        {article.category}
-                        {CATEGORY_LOCK[article.category]}
-                      </span>
-                    </div>
-                    <h2 className="text-xl font-bold text-slate-900 mb-2 leading-snug group-hover:text-indigo-600 transition-colors">
-                      <a href={article.link} target="_blank" rel="noopener noreferrer">
-                        {article.title}
-                      </a>
-                    </h2>
-                  </div>
-
-                  <div className={`shrink-0 w-full md:w-72 mt-4 md:mt-0 p-5 rounded-lg border border-slate-100 ${style.bgSoft} flex flex-col justify-center`}>
-                    <p className="text-[10px] font-bold uppercase tracking-widest opacity-60 mb-2">Decisión IA (Llama 3)</p>
-                    <p className="text-sm font-medium leading-snug mb-3">"{article.justificacion}"</p>
-                    <div className="mt-auto flex items-center justify-between">
-                      <span className="text-xs font-semibold opacity-75">Confianza</span>
-                      <div className="flex items-center gap-2">
-                        <div className="w-20 h-1.5 bg-black/10 rounded-full overflow-hidden">
-                          <div
-                            className={`h-full ${style.bg}`}
-                            style={{ width: `${Math.max(5, article.confidence * 100)}%` }}
-                          />
-                        </div>
-                        <span className="text-xs font-bold">{(article.confidence * 100).toFixed(0)}%</span>
-                      </div>
-                    </div>
-                  </div>
-                </article>
-              );
-            })}
+            {articles.map((article) => (
+              <ArticleCard key={article.id} article={article} />
+            ))}
           </div>
         ) : (
           <div className="text-center py-20 bg-white rounded-xl border border-slate-200 border-dashed">
