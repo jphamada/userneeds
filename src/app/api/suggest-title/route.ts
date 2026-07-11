@@ -3,7 +3,7 @@ import { HfInference } from '@huggingface/inference';
 
 // Initialize Hugging Face Inference
 const hf = new HfInference(process.env.HUGGINGFACE_API_KEY || process.env.HF_TOKEN || '');
-const AI_MODEL = 'meta-llama/Meta-Llama-3-8B-Instruct';
+const AI_MODEL = 'meta-llama/Llama-3.1-8B-Instruct';
 
 export async function POST(req: Request) {
   try {

@@ -3,7 +3,7 @@ import { HfInference } from '@huggingface/inference';
 
 // ── Hugging Face ────────────────────────────────────────────────────────────
 const hf = new HfInference(process.env.HUGGINGFACE_API_KEY || process.env.HF_TOKEN || '');
-const AI_MODEL = 'meta-llama/Meta-Llama-3-8B-Instruct';
+const AI_MODEL = 'meta-llama/Llama-3.1-8B-Instruct';
 
 // ── Caché del token de Marfeel (válido 48h, lo renovamos a las 47h) ─────────
 let marfeelToken: string | null = null;
