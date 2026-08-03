@@ -37,28 +37,22 @@ interface CachedResult {
 let resultCache: CachedResult | null = null;
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 min
 
-// ── Procesamiento en batches para no saturar la API de HF ────────────────────
-async function processBatch<T, R>(
-  items: T[],
-  batchSize: number,
-  fn: (item: T) => Promise<R>
-): Promise<R[]> {
-  const results: R[] = [];
-  for (let i = 0; i < items.length; i += batchSize) {
-    const batch = items.slice(i, i + batchSize);
-    const batchResults = await Promise.all(batch.map(fn));
-    results.push(...batchResults);
-  }
-  return results;
-}
+// (processBatch removido para realizar clasificación por lote en una única llamada)
 
 // ── Prompt del sistema ────────────────────────────────────────────────────────
-const SYSTEM_PROMPT = `Tu tarea es analizar textos periodísticos. Clasifícalos según las 'User Needs' de smartocto.
-Responde ÚNICAMENTE en formato JSON válido con la siguiente estructura:
+const SYSTEM_PROMPT = `Tu tarea es analizar una lista de artículos periodísticos y clasificar cada uno de ellos según las 'User Needs' de smartocto.
+Recibirás un arreglo JSON de objetos con "id" y "title".
+Debes responder ÚNICAMENTE con un objeto JSON que contenga un arreglo en la propiedad "articulos" con la siguiente estructura:
 {
-  "categoria": "Saber" | "Entender" | "Sentir" | "Hacer",
-  "justificacion": "Breve explicación de máximo 15 palabras",
-  "confianza": <número flotante de 0.0 a 1.0 indicando tu nivel de certeza>
+  "articulos": [
+    {
+      "id": "<id del artículo>",
+      "categoria": "Saber" | "Entender" | "Sentir" | "Hacer",
+      "justificacion": "Breve explicación de máximo 15 palabras",
+      "confianza": <número flotante de 0.0 a 1.0>
+    },
+    ...
+  ]
 }
 
 Definiciones de las categorías:
@@ -153,60 +147,84 @@ export async function GET() {
       return NextResponse.json({ error: 'No se encontraron artículos en Marfeel' }, { status: 404 });
     }
 
-    // 3. Clasificar con Gemini en batches de 5
-    const analyzedItems = await processBatch(itemsToProcess, 5, async (item) => {
-      const prompt = `Analiza la siguiente noticia y determina su categoría de necesidad de usuario.\n\nTítulo: ${item.title}`;
-      try {
-        const response = await fetch('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${GEMINI_API_KEY}`
-          },
-          body: JSON.stringify({
-            model: AI_MODEL,
-            messages: [
-              { role: 'system', content: SYSTEM_PROMPT },
-              { role: 'user', content: prompt },
-            ],
-            temperature: 0.1,
-            max_tokens: 1000,
-          })
-        });
+    // 3. Clasificar con Gemini en un único lote para evitar límites de 15 RPM de la API Key gratuita
+    let analyzedItems: any[] = [];
+    try {
+      const prompt = `Clasifica los siguientes artículos:\n${JSON.stringify(itemsToProcess.map(i => ({ id: i.id, title: i.title })))}`;
+      
+      const response = await fetch('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${GEMINI_API_KEY}`
+        },
+        body: JSON.stringify({
+          model: AI_MODEL,
+          messages: [
+            { role: 'system', content: SYSTEM_PROMPT },
+            { role: 'user', content: prompt },
+          ],
+          temperature: 0.1,
+          response_format: { type: "json_object" }
+        })
+      });
 
-        if (!response.ok) {
-          const errText = await response.text();
-          throw new Error(`Gemini API error (${response.status}): ${errText}`);
-        }
-
-        const data = await response.json();
-        let responseText = data.choices?.[0]?.message?.content || '{}';
-        const jsonMatch = responseText.match(/\{[\s\S]*\}/);
-        if (jsonMatch) responseText = jsonMatch[0];
-        const analysis = JSON.parse(responseText);
-
-        return {
-          id: item.id,
-          title: item.title,
-          link: item.link,
-          pubDate: new Date().toISOString(),
-          category: analysis.categoria,
-          justificacion: analysis.justificacion,
-          confidence: analysis.confianza,
-        };
-      } catch (err) {
-        console.error('Error in Gemini analysis:', err);
-        return {
-          id: item.id,
-          title: item.title,
-          link: item.link,
-          pubDate: new Date().toISOString(),
-          category: 'Error',
-          justificacion: 'Fallo al analizar con Gemini',
-          confidence: 0,
-        };
+      if (!response.ok) {
+        const errText = await response.text();
+        throw new Error(`Gemini API error (${response.status}): ${errText}`);
       }
-    });
+
+      const data = await response.json();
+      let responseText = data.choices?.[0]?.message?.content || '{}';
+      const jsonMatch = responseText.match(/\{[\s\S]*\}/);
+      if (jsonMatch) responseText = jsonMatch[0];
+      const classifications = JSON.parse(responseText);
+
+      // Extraer el arreglo del JSON de respuesta (soportando objeto o arreglo raíz)
+      let classificationsArray: any[] = [];
+      if (Array.isArray(classifications)) {
+        classificationsArray = classifications;
+      } else if (classifications && typeof classifications === 'object') {
+        if (Array.isArray(classifications.articulos)) {
+          classificationsArray = classifications.articulos;
+        } else {
+          const possibleArray = Object.values(classifications).find(val => Array.isArray(val));
+          if (possibleArray) classificationsArray = possibleArray;
+        }
+      }
+
+      const classificationMap = new Map();
+      classificationsArray.forEach((c: any) => {
+        if (c && c.id) {
+          classificationMap.set(c.id, c);
+        }
+      });
+
+      analyzedItems = itemsToProcess.map((item) => {
+        const analysis = classificationMap.get(item.id) || {};
+        return {
+          id: item.id,
+          title: item.title,
+          link: item.link,
+          pubDate: new Date().toISOString(),
+          category: analysis.categoria || 'Error',
+          justificacion: analysis.justificacion || 'Fallo al clasificar en lote',
+          confidence: analysis.confianza !== undefined ? analysis.confianza : 0,
+        };
+      });
+    } catch (err) {
+      console.error('Error in batch Gemini analysis:', err);
+      // Fallback a marcar todos con error si la llamada entera falló
+      analyzedItems = itemsToProcess.map((item) => ({
+        id: item.id,
+        title: item.title,
+        link: item.link,
+        pubDate: new Date().toISOString(),
+        category: 'Error',
+        justificacion: 'Fallo al clasificar con Gemini (Lote)',
+        confidence: 0,
+      }));
+    }
 
     const responseData = {
       feedTitle: 'Marfeel Top Articles',
