@@ -1,9 +1,7 @@
 import { NextResponse } from 'next/server';
-import { HfInference } from '@huggingface/inference';
-
-// ── Hugging Face ────────────────────────────────────────────────────────────
-const hf = new HfInference(process.env.HUGGINGFACE_API_KEY || process.env.HF_TOKEN || '');
-const AI_MODEL = 'meta-llama/Llama-3.1-8B-Instruct';
+// ── Gemini API (OpenAI Compatible) ──────────────────────────────────────────
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
+const AI_MODEL = 'gemini-2.5-flash';
 
 // ── Caché del token de Marfeel (válido 48h, lo renovamos a las 47h) ─────────
 let marfeelToken: string | null = null;
@@ -77,9 +75,9 @@ export async function GET() {
       return NextResponse.json(resultCache.data);
     }
 
-    if (!process.env.HUGGINGFACE_API_KEY && !process.env.HF_TOKEN) {
+    if (!GEMINI_API_KEY) {
       return NextResponse.json(
-        { error: 'Falta configurar HUGGINGFACE_API_KEY en las variables de entorno.' },
+        { error: 'Falta configurar GEMINI_API_KEY en las variables de entorno.' },
         { status: 500 }
       );
     }
@@ -155,21 +153,34 @@ export async function GET() {
       return NextResponse.json({ error: 'No se encontraron artículos en Marfeel' }, { status: 404 });
     }
 
-    // 3. Clasificar con Llama 3 en batches de 5
+    // 3. Clasificar con Gemini en batches de 5
     const analyzedItems = await processBatch(itemsToProcess, 5, async (item) => {
       const prompt = `Analiza la siguiente noticia y determina su categoría de necesidad de usuario.\n\nTítulo: ${item.title}`;
       try {
-        const response = await hf.chatCompletion({
-          model: AI_MODEL,
-          messages: [
-            { role: 'system', content: SYSTEM_PROMPT },
-            { role: 'user', content: prompt },
-          ],
-          temperature: 0.1,
-          max_tokens: 200,
+        const response = await fetch('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${GEMINI_API_KEY}`
+          },
+          body: JSON.stringify({
+            model: AI_MODEL,
+            messages: [
+              { role: 'system', content: SYSTEM_PROMPT },
+              { role: 'user', content: prompt },
+            ],
+            temperature: 0.1,
+            max_tokens: 1000,
+          })
         });
 
-        let responseText = response.choices[0].message.content || '{}';
+        if (!response.ok) {
+          const errText = await response.text();
+          throw new Error(`Gemini API error (${response.status}): ${errText}`);
+        }
+
+        const data = await response.json();
+        let responseText = data.choices?.[0]?.message?.content || '{}';
         const jsonMatch = responseText.match(/\{[\s\S]*\}/);
         if (jsonMatch) responseText = jsonMatch[0];
         const analysis = JSON.parse(responseText);
@@ -183,14 +194,15 @@ export async function GET() {
           justificacion: analysis.justificacion,
           confidence: analysis.confianza,
         };
-      } catch {
+      } catch (err) {
+        console.error('Error in Gemini analysis:', err);
         return {
           id: item.id,
           title: item.title,
           link: item.link,
           pubDate: new Date().toISOString(),
           category: 'Error',
-          justificacion: 'Fallo al analizar con Llama 3',
+          justificacion: 'Fallo al analizar con Gemini',
           confidence: 0,
         };
       }

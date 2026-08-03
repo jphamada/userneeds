@@ -220,7 +220,7 @@ function ArticleCard({ article }: { article: Article }) {
       </div>
 
       <div className={`shrink-0 w-full md:w-72 mt-4 md:mt-0 p-5 rounded-lg border border-slate-100 ${style.bgSoft} flex flex-col justify-center`}>
-        <p className="text-[10px] font-bold uppercase tracking-widest opacity-60 mb-2">Decisión IA (Llama 3)</p>
+        <p className="text-[10px] font-bold uppercase tracking-widest opacity-60 mb-2">Decisión IA (Gemini)</p>
         <p className="text-sm font-medium leading-snug mb-3">"{article.justificacion}"</p>
         <div className="mt-auto flex items-center justify-between">
           <span className="text-xs font-semibold opacity-75">Confianza</span>
@@ -392,7 +392,7 @@ export default function Dashboard() {
               User Needs Evaluator
             </h1>
             <p className="mt-2 text-slate-500">
-              Clasificación automática desde Marfeel Compass + Llama 3.
+              Clasificación automática desde Marfeel Compass + Gemini.
             </p>
             {lastUpdated && (
               <p className="mt-1 text-xs text-slate-400">

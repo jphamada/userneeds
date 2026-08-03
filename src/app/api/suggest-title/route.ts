@@ -1,9 +1,7 @@
 import { NextResponse } from 'next/server';
-import { HfInference } from '@huggingface/inference';
-
-// Initialize Hugging Face Inference
-const hf = new HfInference(process.env.HUGGINGFACE_API_KEY || process.env.HF_TOKEN || '');
-const AI_MODEL = 'meta-llama/Llama-3.1-8B-Instruct';
+// Initialize Gemini API (OpenAI Compatible)
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
+const AI_MODEL = 'gemini-2.5-flash';
 
 export async function POST(req: Request) {
   try {
@@ -13,9 +11,9 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Faltan parámetros: "title" y "category" son requeridos.' }, { status: 400 });
     }
 
-    if (!process.env.HUGGINGFACE_API_KEY && !process.env.HF_TOKEN) {
+    if (!GEMINI_API_KEY) {
       return NextResponse.json(
-        { error: 'Falta configurar HUGGINGFACE_API_KEY en las variables de entorno.' },
+        { error: 'Falta configurar GEMINI_API_KEY en las variables de entorno.' },
         { status: 500 }
       );
     }
@@ -33,17 +31,30 @@ Definiciones de las categorías para guiar tu estilo de redacción:
     const userPrompt = `Reescribe el siguiente título original de manera creativa y atractiva para la categoría de necesidad de usuario "${category}":
 Título original: "${title}"`;
 
-    const response = await hf.chatCompletion({
-      model: AI_MODEL,
-      messages: [
-        { role: 'system', content: SYSTEM_PROMPT },
-        { role: 'user', content: userPrompt },
-      ],
-      temperature: 0.7, // Generación más creativa para títulos
-      max_tokens: 120,
+    const response = await fetch('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${GEMINI_API_KEY}`
+      },
+      body: JSON.stringify({
+        model: AI_MODEL,
+        messages: [
+          { role: 'system', content: SYSTEM_PROMPT },
+          { role: 'user', content: userPrompt },
+        ],
+        temperature: 0.7,
+        max_tokens: 1000,
+      })
     });
 
-    let suggestion = response.choices[0].message.content || '';
+    if (!response.ok) {
+      const errText = await response.text();
+      throw new Error(`Gemini API error (${response.status}): ${errText}`);
+    }
+
+    const data = await response.json();
+    let suggestion = data.choices?.[0]?.message?.content || '';
     
     // Limpieza de caracteres residuales, comillas dobles, comillas simples, etc.
     suggestion = suggestion.trim();
