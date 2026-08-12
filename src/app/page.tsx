@@ -15,6 +15,7 @@ interface Article {
   category: Category;
   justificacion: string;
   confidence: number;
+  content?: string;
 }
 
 const CATEGORY_LOCK: Record<string, React.ReactNode> = {
@@ -64,7 +65,11 @@ function ArticleCard({ article }: { article: Article }) {
       const res = await fetch("/api/suggest-title", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: article.title, category: targetCat }),
+        body: JSON.stringify({
+          title: article.title,
+          content: article.content,
+          category: targetCat
+        }),
       });
 
       const data = await res.json();

@@ -5,7 +5,7 @@ const AI_MODEL = 'gemini-2.5-flash';
 
 export async function POST(req: Request) {
   try {
-    const { title, category } = await req.json();
+    const { title, content, category } = await req.json();
 
     if (!title || !category) {
       return NextResponse.json({ error: 'Faltan parámetros: "title" y "category" son requeridos.' }, { status: 400 });
@@ -28,8 +28,17 @@ Definiciones de las categorías para guiar tu estilo de redacción:
 - Sentir (Divert/Inspire me): Enfoque en historias humanas, emoción, entretenimiento, inspiración, curiosidad, tono más cercano o narrativo.
 - Hacer (Help me): Enfoque en utilidad, servicios, consejos prácticos, guías, recomendaciones accionables (cómo hacer algo, consejos para, etc.).`;
 
-    const userPrompt = `Reescribe el siguiente título original de manera creativa y atractiva para la categoría de necesidad de usuario "${category}":
+    let userPrompt = '';
+    if (content) {
+      userPrompt = `Basándote en el siguiente contenido del artículo y su título original, reescribe el título original de manera creativa y atractiva para la categoría de necesidad de usuario "${category}".
+El nuevo título debe basarse en la información y hechos reales descritos en el contenido de la nota para capturar la esencia de esa necesidad del usuario.
+
+Título original: "${title}"
+Contenido del artículo: "${content}"`;
+    } else {
+      userPrompt = `Reescribe el siguiente título original de manera creativa y atractiva para la categoría de necesidad de usuario "${category}":
 Título original: "${title}"`;
+    }
 
     const response = await fetch('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', {
       method: 'POST',

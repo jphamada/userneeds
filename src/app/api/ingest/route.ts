@@ -360,6 +360,7 @@ export async function GET(request: Request) {
           category: analysis.categoria || 'Error',
           justificacion: analysis.justificacion || 'Fallo al clasificar en lote',
           confidence: analysis.confianza !== undefined ? analysis.confianza : 0,
+          content: item.content
         };
       });
     } catch (err) {
@@ -373,6 +374,7 @@ export async function GET(request: Request) {
         category: 'Error',
         justificacion: 'Fallo al clasificar con Gemini (Lote)',
         confidence: 0,
+        content: item.content
       }));
     }
 
