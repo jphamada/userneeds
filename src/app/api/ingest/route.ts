@@ -1,4 +1,34 @@
 import { NextResponse } from 'next/server';
+import fs from 'fs';
+import path from 'path';
+
+// ── Rutas y persistencia en disco de caché ────────────────────────────────────
+const CACHE_DIR = path.join(process.cwd(), 'data');
+const CACHE_FILE = path.join(CACHE_DIR, 'last-analysis.json');
+
+function getSavedAnalysis(): any | null {
+  try {
+    if (fs.existsSync(CACHE_FILE)) {
+      const dataStr = fs.readFileSync(CACHE_FILE, 'utf-8');
+      return JSON.parse(dataStr);
+    }
+  } catch (err) {
+    console.error('Error reading cache file:', err);
+  }
+  return null;
+}
+
+function saveAnalysis(data: any): void {
+  try {
+    if (!fs.existsSync(CACHE_DIR)) {
+      fs.mkdirSync(CACHE_DIR, { recursive: true });
+    }
+    fs.writeFileSync(CACHE_FILE, JSON.stringify(data, null, 2), 'utf-8');
+  } catch (err) {
+    console.error('Error saving cache file:', err);
+  }
+}
+
 // ── Gemini API (OpenAI Compatible) ──────────────────────────────────────────
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
 const AI_MODEL = 'gemini-2.5-flash';
@@ -114,12 +144,27 @@ function getCleanUrlKey(url: string): string {
 }
 
 // ── Handler GET ───────────────────────────────────────────────────────────────
-export async function GET() {
+export async function GET(request: Request) {
   try {
-    // Devolver resultado cacheado si sigue vigente
-    if (resultCache && Date.now() < resultCache.expiresAt) {
-      return NextResponse.json(resultCache.data);
+    const { searchParams } = new URL(request.url);
+    const refresh = searchParams.get('refresh') === 'true';
+
+    // Si NO se pide actualizar, intentar servir desde caché (memoria o disco)
+    if (!refresh) {
+      // 1. Intentar caché en memoria
+      if (resultCache && Date.now() < resultCache.expiresAt) {
+        return NextResponse.json(resultCache.data);
+      }
+      
+      // 2. Intentar caché en disco
+      const savedData = getSavedAnalysis();
+      if (savedData) {
+        // Cargar en memoria para optimizar accesos rápidos posteriores
+        resultCache = { data: savedData, expiresAt: Date.now() + CACHE_TTL_MS };
+        return NextResponse.json(savedData);
+      }
     }
+
 
     if (!GEMINI_API_KEY) {
       return NextResponse.json(
@@ -329,8 +374,9 @@ export async function GET() {
       items: analyzedItems,
     };
 
-    // Guardar en caché
+    // Guardar en caché en memoria y disco
     resultCache = { data: responseData, expiresAt: Date.now() + CACHE_TTL_MS };
+    saveAnalysis(responseData);
 
     return NextResponse.json(responseData);
   } catch (error: any) {

@@ -268,7 +268,7 @@ export default function Dashboard() {
   }, []);
 
   useEffect(() => {
-    if (isAuthenticated) fetchArticles();
+    if (isAuthenticated) fetchArticles(false);
   }, [isAuthenticated]);
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -301,11 +301,12 @@ export default function Dashboard() {
   };
 
   // ── Fetch artículos ───────────────────────────────────────────────────────
-  const fetchArticles = async () => {
+  const fetchArticles = async (refresh = false) => {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch("/api/ingest");
+      const url = refresh ? "/api/ingest?refresh=true" : "/api/ingest";
+      const res = await fetch(url);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Error al procesar los datos");
       setArticles(data.items);
@@ -395,24 +396,29 @@ export default function Dashboard() {
               Clasificación automática desde Marfeel Compass + Gemini.
             </p>
             {lastUpdated && (
-              <p className="mt-1 text-xs text-slate-400">
+              <div className="mt-3 inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-100/80 shadow-sm">
+                <span className="relative flex h-2 w-2">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-indigo-400 opacity-75"></span>
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-indigo-600"></span>
+                </span>
                 Última actualización: {format(new Date(lastUpdated), "dd MMM yyyy, HH:mm", { locale: es })}
-              </p>
+              </div>
             )}
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-3 shrink-0">
             <button
-              onClick={fetchArticles}
+              onClick={() => fetchArticles(true)}
               disabled={loading}
-              title="Actualizar"
-              className="p-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-500 hover:text-indigo-600 disabled:opacity-40 transition"
+              title="Actualizar Análisis"
+              className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-4 py-2.5 rounded-lg shadow-sm disabled:opacity-40 transition text-sm active:scale-[0.98]"
             >
-              <RefreshCw className={`w-5 h-5 ${loading ? "animate-spin" : ""}`} />
+              <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
+              <span>Actualizar Análisis</span>
             </button>
             <button
               onClick={handleLogout}
               title="Cerrar sesión"
-              className="p-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-500 hover:text-red-500 transition"
+              className="p-2.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-400 hover:text-red-500 transition"
             >
               <LogOut className="w-5 h-5" />
             </button>
