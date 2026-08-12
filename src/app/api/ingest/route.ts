@@ -41,7 +41,8 @@ const CACHE_TTL_MS = 5 * 60 * 1000; // 5 min
 
 // ── Prompt del sistema ────────────────────────────────────────────────────────
 const SYSTEM_PROMPT = `Tu tarea es analizar una lista de artículos periodísticos y clasificar cada uno de ellos según las 'User Needs' de smartocto.
-Recibirás un arreglo JSON de objetos con "id" y "title".
+Recibirás un arreglo JSON de objetos con "id", "title" y opcionalmente "content" (que contiene el contenido o los primeros párrafos de la nota).
+Debes basar tu clasificación principalmente en el contenido ("content") del artículo cuando esté disponible, ya que el título por sí solo puede ser insuficiente o engañoso. Usa el título ("title") como contexto de soporte.
 Debes responder ÚNICAMENTE con un objeto JSON que contenga un arreglo en la propiedad "articulos" con la siguiente estructura:
 {
   "articulos": [
@@ -61,6 +62,57 @@ Definiciones de las categorías:
 - Sentir (Divert/Inspire me): Enfoque en historias humanas, emoción y entretenimiento.
 - Hacer (Help me): Enfoque en utilidad, servicios, consejos operacionales y guías prácticas.`;
 
+// ── Helpers para Parseo de RSS y Limpieza de HTML ─────────────────────────────
+interface RssItem {
+  link: string;
+  content: string;
+}
+
+function parseRss(xml: string): RssItem[] {
+  const items: RssItem[] = [];
+  const itemRegex = /<item>([\s\S]*?)<\/item>/g;
+  let match;
+  while ((match = itemRegex.exec(xml)) !== null) {
+    const itemContent = match[1];
+    
+    const linkMatch = itemContent.match(/<link>([\s\S]*?)<\/link>/);
+    let link = linkMatch ? linkMatch[1].trim() : '';
+    if (link.startsWith('<![CDATA[')) {
+      link = link.substring(9, link.length - 3).trim();
+    }
+    
+    const contentMatch = itemContent.match(/<content:encoded>([\s\S]*?)<\/content:encoded>/);
+    let content = contentMatch ? contentMatch[1].trim() : '';
+    if (content.startsWith('<![CDATA[')) {
+      content = content.substring(9, content.length - 3).trim();
+    }
+    
+    if (link) {
+      items.push({ link, content });
+    }
+  }
+  return items;
+}
+
+function cleanHtml(html: string): string {
+  if (!html) return '';
+  return html
+    .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '') // Eliminar scripts
+    .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, '')   // Eliminar estilos
+    .replace(/<[^>]*>/g, ' ')                                           // Eliminar todas las etiquetas HTML
+    .replace(/\s+/g, ' ')                                               // Normalizar espacios en blanco
+    .trim();
+}
+
+function getCleanUrlKey(url: string): string {
+  if (!url) return '';
+  return url
+    .toLowerCase()
+    .replace(/^https?:\/\/(www\.)?/, '')
+    .split('?')[0]
+    .replace(/\/$/, '');
+}
+
 // ── Handler GET ───────────────────────────────────────────────────────────────
 export async function GET() {
   try {
@@ -79,7 +131,7 @@ export async function GET() {
     // 1. Token de Marfeel (cacheado)
     const token = await getMarfeelToken();
 
-    // 2. Obtener artículos desde Marfeel
+    // 2. Obtener artículos desde Marfeel y RSS de La Gaceta en paralelo
     const marfeelPayload = {
       dates: { period: 'preset', preset: 'today' },
       filters: [
@@ -96,17 +148,23 @@ export async function GET() {
       limit: 20,
     };
 
-    const marfeelRes = await fetch(
-      `https://api.newsroom.bi/api/dashboard/query?siteId=${marfeelSiteId}`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify(marfeelPayload),
-      }
-    );
+    const [marfeelRes, rssRes] = await Promise.all([
+      fetch(
+        `https://api.newsroom.bi/api/dashboard/query?siteId=${marfeelSiteId}`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(marfeelPayload),
+        }
+      ),
+      fetch('https://www.lagaceta.com.ar/rss/ultimas_noticias/urrwoy7ojl15rk9fm08zal7uu5fjemi').catch(err => {
+        console.error('Error fetching RSS:', err);
+        return null;
+      })
+    ]);
 
     if (!marfeelRes.ok) {
       const errorText = await marfeelRes.text();
@@ -120,6 +178,25 @@ export async function GET() {
     }
 
     const marfeelData = await marfeelRes.json();
+
+    let rssItems: RssItem[] = [];
+    if (rssRes && rssRes.ok) {
+      try {
+        const xmlText = await rssRes.text();
+        rssItems = parseRss(xmlText);
+      } catch (rssErr) {
+        console.error('Error parsing RSS XML:', rssErr);
+      }
+    }
+
+    // Indexar contenido del RSS por URL limpia para búsquedas rápidas
+    const rssMap = new Map<string, string>();
+    rssItems.forEach(item => {
+      const key = getCleanUrlKey(item.link);
+      if (key) {
+        rssMap.set(key, item.content);
+      }
+    });
 
     let rows: any[] = [];
     if (Array.isArray(marfeelData) && marfeelData[0]?.actualData?.values) {
@@ -140,7 +217,26 @@ export async function GET() {
         title = row.title || row[0] || 'Sin Título';
         url = row.url || row[1] || '';
       }
-      return { title, link: url, id: url || title };
+
+      // Intentar buscar el contenido en el feed RSS
+      let rawContent = '';
+      const cleanUrl = getCleanUrlKey(url);
+      if (cleanUrl && rssMap.has(cleanUrl)) {
+        rawContent = rssMap.get(cleanUrl) || '';
+      }
+
+      // Limpiar y limitar a 1500 caracteres (aprox. 3-4 párrafos) para optimizar tokens
+      let cleanContent = '';
+      if (rawContent) {
+        cleanContent = cleanHtml(rawContent).substring(0, 1500);
+      }
+
+      return {
+        title,
+        link: url,
+        id: url || title,
+        content: cleanContent || undefined
+      };
     });
 
     if (itemsToProcess.length === 0) {
@@ -150,7 +246,7 @@ export async function GET() {
     // 3. Clasificar con Gemini en un único lote para evitar límites de 15 RPM de la API Key gratuita
     let analyzedItems: any[] = [];
     try {
-      const prompt = `Clasifica los siguientes artículos:\n${JSON.stringify(itemsToProcess.map(i => ({ id: i.id, title: i.title })))}`;
+      const prompt = `Clasifica los siguientes artículos:\n${JSON.stringify(itemsToProcess.map(i => ({ id: i.id, title: i.title, content: i.content })))}`;
       
       const response = await fetch('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', {
         method: 'POST',
