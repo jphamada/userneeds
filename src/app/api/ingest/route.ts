@@ -163,6 +163,15 @@ export async function GET(request: Request) {
         resultCache = { data: savedData, expiresAt: Date.now() + CACHE_TTL_MS };
         return NextResponse.json(savedData);
       }
+
+      // Si no hay datos guardados, respondemos de inmediato indicando que no hay análisis previo.
+      // De esta forma el usuario no se congela por 24 segundos en el primer inicio de sesión.
+      return NextResponse.json({
+        feedTitle: 'Marfeel Top Articles',
+        feedDescription: 'Artículos obtenidos desde Marfeel Compass API',
+        lastUpdated: null,
+        items: []
+      });
     }
 
 

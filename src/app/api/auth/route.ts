@@ -26,3 +26,8 @@ export async function DELETE() {
   response.cookies.set('auth', '', { maxAge: 0, path: '/' });
   return response;
 }
+
+export async function GET() {
+  // El middleware de autenticación ya valida el acceso. Si la petición llega aquí, las credenciales son válidas.
+  return NextResponse.json({ authenticated: true });
+}

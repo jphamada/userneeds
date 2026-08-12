@@ -254,10 +254,9 @@ export default function Dashboard() {
 
   // Verificar si ya hay sesión activa preguntando al servidor
   useEffect(() => {
-    fetch("/api/ingest", { method: "GET" })
+    fetch("/api/auth", { method: "GET" })
       .then((r) => {
         // Si no devuelve 401 (unauthorized), asumimos que ya hay sesión
-        // Para evitar cargar los datos doble, sólo chequeamos el estado
         if (r.status === 401) {
           setIsAuthenticated(false);
         } else {
@@ -457,10 +456,18 @@ export default function Dashboard() {
             ))}
           </div>
         ) : (
-          <div className="text-center py-20 bg-white rounded-xl border border-slate-200 border-dashed">
-            <Activity className="w-12 h-12 text-slate-300 mx-auto mb-4" />
-            <h3 className="text-lg font-medium text-slate-900 mb-1">Ningún artículo analizado</h3>
-            <p className="text-slate-500 max-w-sm mx-auto">No se han devuelto artículos desde Marfeel.</p>
+          <div className="text-center py-16 bg-white rounded-xl border border-slate-200 border-dashed max-w-md mx-auto p-6 shadow-sm">
+            <Sparkles className="w-10 h-10 text-indigo-500 mx-auto mb-3 animate-pulse" />
+            <h3 className="text-lg font-bold text-slate-900 mb-1">¡Bienvenido al Evaluador!</h3>
+            <p className="text-slate-500 text-sm mb-5">No hay un análisis guardado en el servidor. Inicia el procesamiento de hoy.</p>
+            <button
+              onClick={() => fetchArticles(true)}
+              disabled={loading}
+              className="inline-flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-4 py-2.5 rounded-lg shadow-sm transition text-sm active:scale-[0.98]"
+            >
+              <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
+              <span>Realizar Primer Análisis</span>
+            </button>
           </div>
         )}
       </main>
