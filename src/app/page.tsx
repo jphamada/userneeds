@@ -251,6 +251,90 @@ function ArticleCard({ article }: { article: Article }) {
   );
 }
 
+function MetricsPanel({ articles }: { articles: Article[] }) {
+  const categories: Category[] = ["Saber", "Entender", "Sentir", "Hacer"];
+
+  const stats = categories.reduce((acc, cat) => {
+    acc[cat] = { pvs: 0, count: 0 };
+    return acc;
+  }, {} as Record<Category, { pvs: number; count: number }>);
+
+  let totalPV = 0;
+  articles.forEach((art) => {
+    if (categories.includes(art.category)) {
+      const pvs = art.pageViews || 0;
+      stats[art.category].pvs += pvs;
+      stats[art.category].count += 1;
+      totalPV += pvs;
+    }
+  });
+
+  return (
+    <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+      {categories.map((cat) => {
+        const data = stats[cat];
+        const pct = totalPV > 0 ? (data.pvs / totalPV) * 100 : 0;
+
+        let borderClass = "";
+        let progressBg = "";
+
+        if (cat === "Saber") {
+          borderClass = "border-t-4 border-[#3498db]";
+          progressBg = "bg-[#3498db]";
+        } else if (cat === "Entender") {
+          borderClass = "border-t-4 border-[#2ecc71]";
+          progressBg = "bg-[#2ecc71]";
+        } else if (cat === "Sentir") {
+          borderClass = "border-t-4 border-[#f1c40f]";
+          progressBg = "bg-[#f1c40f]";
+        } else if (cat === "Hacer") {
+          borderClass = "border-t-4 border-[#e67e22]";
+          progressBg = "bg-[#e67e22]";
+        }
+
+        return (
+          <div
+            key={cat}
+            className={`bg-white p-5 rounded-xl border border-slate-200/80 shadow-sm ${borderClass} hover:shadow-md transition-all duration-200`}
+          >
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">{cat}</span>
+              <span className="text-[10px] font-medium text-slate-400">
+                {data.count} {data.count === 1 ? "artículo" : "artículos"}
+              </span>
+            </div>
+            
+            <div className="flex items-baseline gap-1.5 my-2">
+              <span className="text-3xl font-extrabold tracking-tight text-slate-800">
+                {pct.toFixed(1)}%
+              </span>
+              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
+                tráfico
+              </span>
+            </div>
+
+            {/* Micro progress bar */}
+            <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden mb-3">
+              <div
+                className={`h-full ${progressBg} transition-all duration-500`}
+                style={{ width: `${pct}%` }}
+              />
+            </div>
+
+            <div className="flex items-center justify-between text-xs text-slate-500">
+              <span className="flex items-center gap-1.5">
+                <Eye className="w-3.5 h-3.5 opacity-70" />
+                <span className="font-semibold">{data.pvs.toLocaleString("es-AR")}</span>
+              </span>
+              <span className="opacity-75">vistas</span>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export default function Dashboard() {
   const [articles, setArticles]   = useState<Article[]>([]);
   const [loading, setLoading]     = useState(false);
@@ -448,6 +532,11 @@ export default function Dashboard() {
       </header>
 
       <main>
+        {articles.length > 0 && (
+          <div className={loading ? "opacity-60 pointer-events-none transition-opacity" : ""}>
+            <MetricsPanel articles={articles} />
+          </div>
+        )}
         {loading ? (
           <div className="grid gap-6">
             {[1, 2, 3].map((i) => (
