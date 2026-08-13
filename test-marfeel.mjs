@@ -1,4 +1,4 @@
-const fetch = require("node-fetch");
+// Native fetch will be used
 async function run() {
     const loginRes = await fetch('https://api.newsroom.bi/api/user/signin', {
       method: 'POST',
@@ -22,7 +22,7 @@ async function run() {
                 { "filter": "title", "op": "nlike", "value": ["números de oro"] }
             ],
             "groupBy": ["title", "url", "author"],
-            "metrics": ["cumulativeRFV"],
+            "metrics": ["cumulativeRFV", "pageViewsTotal"],
             "order": { "metric": "cumulativeRFV", "sort": "DESC" },
             "granularity": "none",
             "discardOld": false,

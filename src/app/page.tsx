@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { FileText, Activity, AlertCircle, RefreshCw, LogOut, Lock, Sparkles, X, Loader2 } from "lucide-react";
+import { FileText, Activity, AlertCircle, RefreshCw, LogOut, Lock, Sparkles, X, Loader2, Eye } from "lucide-react";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
 
@@ -16,6 +16,7 @@ interface Article {
   justificacion: string;
   confidence: number;
   content?: string;
+  pageViews?: number;
 }
 
 const CATEGORY_LOCK: Record<string, React.ReactNode> = {
@@ -103,6 +104,12 @@ function ArticleCard({ article }: { article: Article }) {
               {article.category}
               {CATEGORY_LOCK[article.category]}
             </span>
+            {article.pageViews !== undefined && (
+              <span className="px-2.5 py-1 text-xs font-semibold rounded-md bg-slate-100 text-slate-600 inline-flex items-center gap-1.5 border border-slate-200/60">
+                <Eye className="w-3.5 h-3.5 text-slate-500" />
+                <span>{article.pageViews.toLocaleString('es-AR')} visitas</span>
+              </span>
+            )}
           </div>
           <h2 className="text-xl font-bold text-slate-900 mb-2 leading-snug group-hover:text-indigo-600 transition-colors">
             <a href={article.link} target="_blank" rel="noopener noreferrer">

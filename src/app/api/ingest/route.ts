@@ -194,7 +194,7 @@ export async function GET(request: Request) {
         { filter: 'title', op: 'nlike', value: ['números de oro'] },
       ],
       groupBy: ['title', 'url', 'author'],
-      metrics: ['cumulativeRFV'],
+      metrics: ['cumulativeRFV', 'pageViewsTotal'],
       order: { metric: 'cumulativeRFV', sort: 'DESC' },
       granularity: 'none',
       discardOld: false,
@@ -253,8 +253,24 @@ export async function GET(request: Request) {
     });
 
     let rows: any[] = [];
-    if (Array.isArray(marfeelData) && marfeelData[0]?.actualData?.values) {
-      rows = marfeelData[0].actualData.values;
+    const pageViewsMap = new Map<string, number>();
+
+    if (Array.isArray(marfeelData)) {
+      // Buscar datos de cumulativeRFV para los artículos a procesar (por defecto la primera métrica)
+      const rfvMetricData = marfeelData.find((m: any) => m?.metric === 'cumulativeRFV') || marfeelData[0];
+      if (rfvMetricData?.actualData?.values) {
+        rows = rfvMetricData.actualData.values;
+      }
+
+      // Buscar y mapear datos de pageViewsTotal
+      const pvMetricData = marfeelData.find((m: any) => m?.metric === 'pageViewsTotal');
+      if (pvMetricData?.actualData?.values) {
+        pvMetricData.actualData.values.forEach((v: any) => {
+          if (v.key) {
+            pageViewsMap.set(v.key, v.total || 0);
+          }
+        });
+      }
     } else if (marfeelData?.rows) {
       rows = marfeelData.rows;
     }
@@ -285,11 +301,14 @@ export async function GET(request: Request) {
         cleanContent = cleanHtml(rawContent).substring(0, 1500);
       }
 
+      const pageViews = row.key ? (pageViewsMap.get(row.key) || 0) : 0;
+
       return {
         title,
         link: url,
         id: url || title,
-        content: cleanContent || undefined
+        content: cleanContent || undefined,
+        pageViews
       };
     });
 
@@ -360,7 +379,8 @@ export async function GET(request: Request) {
           category: analysis.categoria || 'Error',
           justificacion: analysis.justificacion || 'Fallo al clasificar en lote',
           confidence: analysis.confianza !== undefined ? analysis.confianza : 0,
-          content: item.content
+          content: item.content,
+          pageViews: item.pageViews
         };
       });
     } catch (err) {
@@ -374,7 +394,8 @@ export async function GET(request: Request) {
         category: 'Error',
         justificacion: 'Fallo al clasificar con Gemini (Lote)',
         confidence: 0,
-        content: item.content
+        content: item.content,
+        pageViews: item.pageViews
       }));
     }
 
